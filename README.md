@@ -39,6 +39,21 @@ rather than silently serving nothing.
 Then `sudo pacman -Syu` and install packages normally (`sudo pacman -S
 hyprstate sni-watcher ...`).
 
+### If pacman reports an invalid database signature
+
+pacman downloads `mason.db` and `mason.db.sig` as two separate requests, and
+GitHub Pages lets caches keep each file for up to ten minutes. For a short
+while after a publish, a client can receive the database from one publish and
+the signature from another, and pacman then reports `mason.db.sig` as invalid.
+Scheduled runs skip the deploy when no package changed, and every deploy is
+checked by fetching the live database and signature back, so this window only
+opens when something new is published.
+
+Wait ten minutes and run `sudo pacman -Syyu`, which downloads both files again.
+If the same error comes back after that, stop retrying and leave `SigLevel` as
+it is. A second identical failure can mean a tampered database or mirror, so
+open an issue.
+
 ### Steam Deck (user-level pacman root)
 
 The same repo works with deck-tenant's rootless pacman root — add the same

@@ -2,6 +2,11 @@ name: Publish pacman repo
 
 on:
   workflow_dispatch:
+    inputs:
+      force:
+        description: Deploy even when the package set is unchanged
+        type: boolean
+        default: false
   schedule:
     - cron: '0 */6 * * *'
   repository_dispatch:
@@ -22,6 +27,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     container: archlinux:latest@sha256:b0deabeb3d283da2c7f7dbf0eea051b7b2cd0554e0b737cc457fd21683bdcdd1
+    outputs:
+      deploy: ${{ steps.gate.outputs.deploy }}
+      db_sha256: ${{ steps.digest.outputs.db_sha256 }}
     steps:
       - name: Install tooling
         run: pacman -Syu --noconfirm --needed git github-cli gnupg python
@@ -33,7 +41,16 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_READ_TOKEN != '' && secrets.RELEASE_READ_TOKEN || github.token }}
         run: python scripts/collect_packages.py --output site/x86_64
 
+      - name: Skip the deploy when nothing changed
+        id: gate
+        env:
+          FORCE: ${{ inputs.force || false }}
+        run: |
+          python scripts/publish_gate.py gate --manifest site/manifest.json --force "$FORCE" ||
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+
       - name: Partition packages by architecture
+        if: steps.gate.outputs.deploy != 'false'
         run: |
           shopt -s nullglob
           mkdir -p site/aarch64
@@ -49,6 +66,7 @@ jobs:
           done
 
       - name: Sign packages and build signed repository database
+        if: steps.gate.outputs.deploy != 'false'
         env:
           PACKAGE_SIGNING_KEY: ${{ secrets.PACKAGE_SIGNING_KEY }}
         run: |
@@ -82,7 +100,13 @@ jobs:
           cp keys/mason-repo.asc site/
           gpg --batch --yes --local-user "$expected" --detach-sign site/manifest.json
 
+      - name: Record database digests
+        id: digest
+        if: steps.gate.outputs.deploy != 'false'
+        run: python scripts/publish_gate.py digest --site site
+
       - name: Generate index page
+        if: steps.gate.outputs.deploy != 'false'
         run: |
           {
             echo '<!doctype html><meta charset="utf-8"><title>mason pacman repo</title>'
@@ -103,15 +127,31 @@ jobs:
           } > site/index.html
 
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
+        if: steps.gate.outputs.deploy != 'false'
         with:
           path: site
 
   deploy:
     needs: build
+    if: needs.build.outputs.deploy != 'false'
     runs-on: ubuntu-latest
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
+
+  verify:
+    needs: [build, deploy]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+
+      - name: Verify the published database against its signature
+        env:
+          PAGE_URL: ${{ needs.deploy.outputs.page_url }}
+          DB_SHA256: ${{ needs.build.outputs.db_sha256 }}
+        run: python3 scripts/publish_gate.py verify --base-url "$PAGE_URL" --expected "$DB_SHA256"
