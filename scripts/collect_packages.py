@@ -4,7 +4,10 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
+import tempfile
+import time
 import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +18,44 @@ def run(arguments: list[str]) -> str:
     if process.returncode:
         raise RuntimeError(process.stderr.strip() or "command failed")
     return process.stdout
+
+
+def retry(action, description: str, attempts: int = 4, delay: float = 10, sleep=time.sleep):
+    for attempt in range(1, attempts + 1):
+        try:
+            return action()
+        except RuntimeError as error:
+            if attempt == attempts:
+                raise RuntimeError(
+                    f"{description} failed after {attempts} attempts: {error}"
+                ) from error
+            print(f"{description} failed (attempt {attempt}/{attempts}): {error}")
+            sleep(delay * attempt)
+
+
+def download_release(owner: str, repository: str, tag: str, output: Path) -> list[Path]:
+    with tempfile.TemporaryDirectory() as staging:
+        run(
+            [
+                "gh",
+                "release",
+                "download",
+                tag,
+                "--repo",
+                f"{owner}/{repository}",
+                "--pattern",
+                "*.pkg.tar.zst",
+                "--dir",
+                staging,
+            ]
+        )
+        staged = sorted(Path(staging).iterdir())
+        collisions = sorted(path.name for path in staged if (output / path.name).exists())
+        if collisions:
+            raise RuntimeError(f"already collected from another release: {collisions}")
+        for path in staged:
+            shutil.move(path, output / path.name)
+        return [output / path.name for path in staged]
 
 
 def package_metadata(path: Path) -> tuple[str, str, str]:
@@ -78,7 +119,10 @@ def collect(manifest: Path, output: Path) -> dict:
         repository = release["repository"]
         expected_packages = set(release["packages"])
         release_document = json.loads(
-            run(["gh", "api", f"repos/{owner}/{repository}/releases/latest"])
+            retry(
+                lambda: run(["gh", "api", f"repos/{owner}/{repository}/releases/latest"]),
+                f"looking up the latest {owner}/{repository} release",
+            )
         )
         tag = release_document["tag_name"]
         if not tag.startswith("v") or len(tag) == 1:
@@ -91,22 +135,10 @@ def collect(manifest: Path, output: Path) -> dict:
         if not package_assets:
             raise RuntimeError(f"{repository} {tag} has no package assets")
 
-        before = set(output.iterdir())
-        run(
-            [
-                "gh",
-                "release",
-                "download",
-                tag,
-                "--repo",
-                f"{owner}/{repository}",
-                "--pattern",
-                "*.pkg.tar.zst",
-                "--dir",
-                str(output),
-            ]
+        downloaded = retry(
+            lambda: download_release(owner, repository, tag, output),
+            f"downloading {owner}/{repository} {tag}",
         )
-        downloaded = sorted(set(output.iterdir()) - before)
         actual_packages = {}
         package_rows = []
         for path in downloaded:
