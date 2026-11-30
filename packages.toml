@@ -58,5 +58,9 @@ repository = "vigil"
 packages = ["vigil", "vigil-debug"]
 
 [[release]]
+repository = "steam-scale"
+packages = ["steam-scale", "steam-scale-debug"]
+
+[[release]]
 repository = "arch-repo"
 packages = ["hyprland-git"]
