@@ -39,6 +39,21 @@ rather than silently serving nothing.
 Then `sudo pacman -Syu` and install packages normally (`sudo pacman -S
 hyprstate sni-watcher ...`).
 
+### If pacman reports an invalid database signature
+
+pacman downloads `mason.db` and `mason.db.sig` as two separate requests, and
+GitHub Pages lets caches keep each file for up to ten minutes. For a short
+while after a publish, a client can receive the database from one publish and
+the signature from another, and pacman then reports `mason.db.sig` as invalid.
+Scheduled runs skip the deploy when no package changed, and every deploy is
+checked by fetching the live database and signature back, so this window only
+opens when something new is published.
+
+Wait ten minutes and run `sudo pacman -Syyu`, which downloads both files again.
+If the same error comes back after that, stop retrying and leave `SigLevel` as
+it is. A second identical failure can mean a tampered database or mirror, so
+open an issue.
+
 ### Steam Deck (user-level pacman root)
 
 The same repo works with deck-tenant's rootless pacman root — add the same
@@ -46,20 +61,31 @@ The same repo works with deck-tenant's rootless pacman root — add the same
 `pacman --root ~/.local/share/deck-pkgs` and update from there. No more
 building in distrobox on the Deck.
 
-## hyprland-git channel
+## Hyprland -git stack
 
-`git-builds.yml` builds a lockstep pair every 6 hours (skipping when
-hyprwm/Hyprland main hasn't moved): **hyprland-git** (upstream main against
-extra/'s stable hypr* libraries — when main starts needing an unreleased
-library the build fails visibly; extend `pkgbuilds/hyprland-git` then) and
-**hyprland-workspace-zones-git** (the workspace-zones plugin built in the
-same job, so its API hash matches that exact compositor build, pinned
-`hyprland-git=<version>`). The pair is published as a `v<pkgver>` release on
-this repo — `packages.toml` tracks it like any other project — and old git
-releases are pruned to the newest 3. Install with
-`pacman -S hyprland-git hyprland-workspace-zones-git`; the plugin
-provides/conflicts the stable `hyprland-workspace-zones`, so
-waybar-workspace-buttons' dependency stays satisfied.
+`pkgbuilds/` holds the Hyprland -git stack: hyprland-git, the hypr* libraries
+and tools it is used with, xdg-desktop-portal-hyprland-git, gamemode-git and
+matugen-bin. Each PKGBUILD pins an upstream commit in `_commit`; bump a pin by
+editing it in a pull request, which builds the whole stack before merge.
+
+`git-builds.yml` builds every package in dependency order in one job.
+`scripts/stack_plan.py` derives the order from the PKGBUILDs, and
+`scripts/build_stack.sh` installs only a package's declared stack
+dependencies before building it. On main the result is published as one
+`v<N>` release in which every package has pkgrel N, so each rebuild upgrades
+the whole stack together. `packages.toml` tracks that release with
+`versioning = "pkgrel"`, and older stack releases are pruned to the newest 3.
+
+`soname-check.yml` runs every 6 hours. `scripts/soname_drift.py` reads the
+NEEDED entries of the published packages and looks each library up in the
+current Arch files database. When one is gone (for example after a libjxl
+soname bump) it starts `git-builds.yml`, which rebuilds the stack at the same
+pins against the new library. The build runs the same check on its own output
+and does not publish while anything is still missing.
+
+Build it locally as root in an Arch container with `base-devel`, `git` and
+`python` installed and an unprivileged user that has passwordless sudo:
+`bash scripts/build_stack.sh <user> <pkgrel> <empty-output-dir>`.
 
 ## Refresh cadence
 

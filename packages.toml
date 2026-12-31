@@ -47,7 +47,7 @@ packages = ["overskride", "overskride-debug"]
 
 [[release]]
 repository = "waybar-workspace-buttons"
-packages = ["waybar-workspace-buttons", "waybar-workspace-buttons-debug", "hyprland-workspace-zones"]
+packages = ["waybar-workspace-buttons", "waybar-workspace-buttons-debug"]
 
 [[release]]
 repository = "bt-stale-bond-guard"
@@ -61,8 +61,40 @@ packages = ["vigil", "vigil-debug"]
 repository = "hyprhands"
 packages = ["hyprhands"]
 
-# The hyprland-git channel: lockstep pair from this repo's own git-builds
-# releases (see git-builds.yml). Version = git describe of hyprwm main.
+[[release]]
+repository = "steam-scale"
+packages = ["steam-scale", "steam-scale-debug"]
+
 [[release]]
 repository = "arch-repo"
-packages = ["hyprland-git", "hyprland-workspace-zones-git"]
+versioning = "pkgrel"
+packages = [
+  "aquamarine-git",
+  "gamemode-git",
+  "hyprcursor-git",
+  "hyprgraphics-git",
+  "hypridle-git",
+  "hyprland-git",
+  "hyprland-guiutils-git",
+  "hyprland-protocols-git",
+  "hyprland-qt-support-git",
+  "hyprlang-git",
+  "hyprlauncher-git",
+  "hyprlock-git",
+  "hyprls-git",
+  "hyprpaper-git",
+  "hyprpicker-git",
+  "hyprpolkitagent-git",
+  "hyprpwcenter-git",
+  "hyprqt6engine-git",
+  "hyprshutdown-git",
+  "hyprsunset-git",
+  "hyprsysteminfo-git",
+  "hyprtoolkit-git",
+  "hyprutils-git",
+  "hyprwayland-scanner-git",
+  "hyprwire-git",
+  "matugen-bin",
+  "udis86-git",
+  "xdg-desktop-portal-hyprland-git",
+]

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Collect and validate the complete package set from latest releases."""
 
 import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
+import tempfile
+import time
 import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,6 +18,44 @@ def run(arguments: list[str]) -> str:
     if process.returncode:
         raise RuntimeError(process.stderr.strip() or "command failed")
     return process.stdout
+
+
+def retry(action, description: str, attempts: int = 4, delay: float = 10, sleep=time.sleep):
+    for attempt in range(1, attempts + 1):
+        try:
+            return action()
+        except RuntimeError as error:
+            if attempt == attempts:
+                raise RuntimeError(
+                    f"{description} failed after {attempts} attempts: {error}"
+                ) from error
+            print(f"{description} failed (attempt {attempt}/{attempts}): {error}")
+            sleep(delay * attempt)
+
+
+def download_release(owner: str, repository: str, tag: str, output: Path) -> list[Path]:
+    with tempfile.TemporaryDirectory() as staging:
+        run(
+            [
+                "gh",
+                "release",
+                "download",
+                tag,
+                "--repo",
+                f"{owner}/{repository}",
+                "--pattern",
+                "*.pkg.tar.zst",
+                "--dir",
+                staging,
+            ]
+        )
+        staged = sorted(Path(staging).iterdir())
+        collisions = sorted(path.name for path in staged if (output / path.name).exists())
+        if collisions:
+            raise RuntimeError(f"already collected from another release: {collisions}")
+        for path in staged:
+            shutil.move(path, output / path.name)
+        return [output / path.name for path in staged]
 
 
 def package_metadata(path: Path) -> tuple[str, str, str]:
@@ -32,13 +72,6 @@ def package_metadata(path: Path) -> tuple[str, str, str]:
 
 
 def index_key(package: str, architecture: str) -> tuple[str, str]:
-    """Identity of a built package within one release.
-
-    A release carries one file per architecture a package is built for, so the
-    name alone is not unique: hyprstate v2.7.4-2 ships both an x86_64 and an
-    aarch64 build. An arch=any package appears once and is served from every
-    architecture's database, so it keys on "any".
-    """
     return package, architecture
 
 
@@ -47,10 +80,10 @@ def release_version(package_version: str) -> str:
     return value.split(":", 1)[-1]
 
 
-def package_matches_tag(package_version: str, tag: str) -> bool:
+def package_matches_tag(package_version: str, tag: str, versioning: str = "pkgver") -> bool:
     expected = tag[1:]
-    # v$pkgver-$pkgrel rebuilds (e.g. overskride) store that same string in
-    # .PKGINFO pkgver. v$pkgver releases compare after dropping Arch pkgrel.
+    if versioning == "pkgrel":
+        return package_version.rsplit("-", 1)[-1] == expected
     return package_version == expected or release_version(package_version) == expected
 
 
@@ -67,6 +100,8 @@ def validate_registry(document: dict) -> None:
         repositories.add(repository)
         if not expected:
             raise RuntimeError(f"{repository} has no expected packages")
+        if release.get("versioning", "pkgver") not in ("pkgver", "pkgrel"):
+            raise RuntimeError(f"{repository} versioning must be pkgver or pkgrel")
         for package in expected:
             if package in packages:
                 raise RuntimeError(f"package {package} has multiple owners")
@@ -88,7 +123,10 @@ def collect(manifest: Path, output: Path) -> dict:
         repository = release["repository"]
         expected_packages = set(release["packages"])
         release_document = json.loads(
-            run(["gh", "api", f"repos/{owner}/{repository}/releases/latest"])
+            retry(
+                lambda: run(["gh", "api", f"repos/{owner}/{repository}/releases/latest"]),
+                f"looking up the latest {owner}/{repository} release",
+            )
         )
         tag = release_document["tag_name"]
         if not tag.startswith("v") or len(tag) == 1:
@@ -101,22 +139,10 @@ def collect(manifest: Path, output: Path) -> dict:
         if not package_assets:
             raise RuntimeError(f"{repository} {tag} has no package assets")
 
-        before = set(output.iterdir())
-        run(
-            [
-                "gh",
-                "release",
-                "download",
-                tag,
-                "--repo",
-                f"{owner}/{repository}",
-                "--pattern",
-                "*.pkg.tar.zst",
-                "--dir",
-                str(output),
-            ]
+        downloaded = retry(
+            lambda: download_release(owner, repository, tag, output),
+            f"downloading {owner}/{repository} {tag}",
         )
-        downloaded = sorted(set(output.iterdir()) - before)
         actual_packages = {}
         package_rows = []
         for path in downloaded:
@@ -127,7 +153,9 @@ def collect(manifest: Path, output: Path) -> dict:
                     f"{repository} {tag} contains duplicate package {package} "
                     f"for {architecture}"
                 )
-            if not package_matches_tag(package_version, tag):
+            if not package_matches_tag(
+                package_version, tag, release.get("versioning", "pkgver")
+            ):
                 raise RuntimeError(
                     f"{path.name} version {package_version} does not match {tag}"
                 )
@@ -142,8 +170,6 @@ def collect(manifest: Path, output: Path) -> dict:
                 }
             )
 
-        # The expected set names packages, not builds: a package present for
-        # several architectures satisfies its entry once.
         actual_names = {name for name, _ in actual_packages}
         if actual_names != expected_packages:
             missing = sorted(expected_packages - actual_names)
