@@ -58,6 +58,10 @@ repository = "vigil"
 packages = ["vigil", "vigil-debug"]
 
 [[release]]
+repository = "hyprhands"
+packages = ["hyprhands"]
+
+[[release]]
 repository = "steam-scale"
 packages = ["steam-scale", "steam-scale-debug"]
 
